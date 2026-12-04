@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>함구 관리</title>
+<style>
+@font-face{font-family:'Uni';src:url(uni.woff) format('woff')}
+*{box-sizing:border-box}
+body{margin:0;padding:20px 12px;font-family:'Uni','Dotum',sans-serif;font-size:16px;line-height:1.5;color:#efe9fb;background:#140d33;-webkit-font-smoothing:none}
+main{max-width:560px;margin:0 auto;background:#1c1530;border:1px solid #4d3d78;border-radius:10px;padding:16px}
+h1{font-size:16px;font-weight:normal;color:#c9b2f5;margin:0 0 12px}
+input,textarea,button{font:inherit;font-size:16px;background:#120d1c;color:#efe9fb;border:1px solid #4d3d78;border-radius:4px;padding:6px 8px;width:100%;margin-bottom:8px}
+button{cursor:pointer;color:#c9b2f5;width:auto}
+textarea{min-height:120px;resize:vertical}
+#prev{display:none;max-width:100%;max-height:260px;border:1px solid #4d3d78;margin-bottom:8px}
+.row{display:flex;gap:8px;align-items:center;border-top:1px dashed #4d3d78;padding:6px 0}
+.row span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.msg{color:#e8913a;min-height:1.5em}
+#panel{display:none}
+</style>
+</head>
+<body>
+<main>
+  <h1>함구 미니홈피 관리</h1>
+  <form id="lf" autocomplete="on">
+    <input id="em" type="email" placeholder="이메일" autocomplete="username" required>
+    <input id="pw" type="password" placeholder="비밀번호" autocomplete="current-password" required>
+    <button type="submit">로그인</button>
+  </form>
+  <div id="panel">
+    <input id="ti" maxlength="40" placeholder="제목 (선택, 40자)">
+    <textarea id="bd" maxlength="2000" placeholder="내용"></textarea>
+    <input id="im" type="file" accept="image/*">
+    <img id="prev" alt="">
+    <button type="button" id="go">올리기</button>
+    <button type="button" id="out">로그아웃</button>
+    <h1 style="margin-top:14px">올린 글</h1>
+    <div id="list"></div>
+  </div>
+  <p class="msg" id="msg"></p>
+</main>
+<script>
+const SB='https://vtvfenxqdepffriodwxx.supabase.co',KEY='sb_publishable_8QJbLorWZC7PtVu8evp8zQ_agKyvent';
+const $=id=>document.getElementById(id);
+let tok=null;
+const auth=()=>({apikey:KEY,Authorization:'Bearer '+tok});
+const say=m=>{$('msg').textContent=m};
+
+function enter(){$('lf').style.display='none';$('panel').style.display='block';say('');loadList()}
+$('lf').addEventListener('submit',async e=>{
+  e.preventDefault();say('로그인 중...');
+  try{
+    const r=await fetch(SB+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:KEY,'Content-Type':'application/json'},body:JSON.stringify({email:$('em').value.trim(),password:$('pw').value})});
+    const j=await r.json();if(!r.ok||!j.access_token)throw 0;
+    tok=j.access_token;enter();
+  }catch(e){say('로그인에 실패했어요. 이메일과 비밀번호를 확인해 주세요.')}
+});
+$('out').addEventListener('click',()=>{tok=null;$('panel').style.display='none';$('lf').style.display='block';$('pw').value=''});
+
+$('im').addEventListener('change',()=>{
+  const f=$('im').files[0];const p=$('prev');
+  if(f){p.src=URL.createObjectURL(f);p.style.display='block'}else p.style.display='none';
+});
+async function resize(file){
+  const bmp=await createImageBitmap(file);
+  const k=Math.min(1,1000/Math.max(bmp.width,bmp.height));
+  const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);
+  c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
+  return new Promise(res=>c.toBlob(res,'image/jpeg',.85));
+}
+$('go').addEventListener('click',async()=>{
+  const title=$('ti').value.trim(),body=$('bd').value.trim(),f=$('im').files[0];
+  if(!title&&!body&&!f){say('제목, 내용, 사진 중 하나는 있어야 해요.');return}
+  $('go').disabled=true;say('올리는 중...');
+  try{
+    let image_url=null;
+    if(f){
+      const blob=await resize(f),name=Date.now()+'-'+Math.random().toString(36).slice(2,8)+'.jpg';
+      const u=await fetch(SB+'/storage/v1/object/photos/'+name,{method:'POST',headers:{...auth(),'Content-Type':'image/jpeg'},body:blob});
+      if(!u.ok)throw 0;
+      image_url=SB+'/storage/v1/object/public/photos/'+name;
+    }
+    const r=await fetch(SB+'/rest/v1/posts',{method:'POST',headers:{...auth(),'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({title,body,image_url})});
+    if(!r.ok)throw 0;
+    $('ti').value='';$('bd').value='';$('im').value='';$('prev').style.display='none';
+    say('올렸어요!');loadList();
+  }catch(e){say('올리지 못했어요. 다시 로그인한 뒤 시도해 보세요.')}
+  $('go').disabled=false;
+});
+async function loadList(){
+  const box=$('list');box.textContent='';
+  try{
+    const r=await fetch(SB+'/rest/v1/posts?select=id,title,body,created_at&order=created_at.desc&limit=50',{headers:auth()});
+    const rows=await r.json();
+    rows.forEach(x=>{
+      const d=document.createElement('div');d.className='row';
+      const s=document.createElement('span');s.textContent=new Date(x.created_at).toLocaleDateString('ko-KR')+' '+(x.title||x.body||'(사진)');d.appendChild(s);
+      const b=document.createElement('button');b.textContent='삭제';
+      b.onclick=async()=>{if(!confirm('이 글을 삭제할까요?'))return;
+        const r=await fetch(SB+'/rest/v1/posts?id=eq.'+encodeURIComponent(x.id),{method:'DELETE',headers:auth()});
+        if(r.ok)loadList();else say('삭제하지 못했어요.')};
+      d.appendChild(b);box.appendChild(d);
+    });
+  }catch(e){}
+}
+</script>
+</body>
+</html>
